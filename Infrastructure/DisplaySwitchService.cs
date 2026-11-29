@@ -1,4 +1,7 @@
-using System.Diagnostics;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+using System.Text;
 using System.IO;
 using System.Text.Json;
 using System.Windows.Threading;
@@ -6,7 +9,7 @@ using OfficeTouchBar.Models;
 
 namespace OfficeTouchBar.Infrastructure;
 
-// Route A: use the Windows display switch utility. No Office process is touched.
+// New requests apply the topology directly. Keep the journal reader for older installations.
 internal sealed class DisplaySwitchService : IDisposable
 {
     internal sealed record OwnedProcess(int Pid, long StartedUtcTicks, string Path, DateTime CleanupAtUtc);
@@ -17,21 +20,14 @@ internal sealed class DisplaySwitchService : IDisposable
     private DateTime? _startupAt;
     private bool _disposed;
     internal Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
-    internal Func<string, OwnedProcess> Launch { get; set; }
+    internal Func<int> ApplyClone { get; set; } = () => SetDisplayConfig(0, 0, 0, 0, 0x82); // SDC_APPLY | SDC_TOPOLOGY_CLONE
+    [DllImport("user32")] private static extern int SetDisplayConfig(uint paths, nint pathData, uint modes, nint modeData, uint flags);
     internal Func<OwnedProcess, bool> StopOwned { get; set; } = StopVerifiedProcess;
 
     internal DisplaySwitchService(string? journal = null)
     {
         _path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "DisplaySwitch.exe");
         _journal = journal ?? Path.Combine(AppSettings.DirectoryPath, "display-switch-processes.json");
-        Launch = path =>
-        {
-            using var process = Process.Start(new ProcessStartInfo(path, "/clone")
-            { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden })
-                ?? throw new IOException("无法启动 Windows 显示切换工具。");
-            return new OwnedProcess(process.Id, process.StartTime.ToUniversalTime().Ticks, path,
-                UtcNow().AddMinutes(5));
-        };
         try
         {
             if (File.Exists(_journal))
@@ -69,11 +65,10 @@ internal sealed class DisplaySwitchService : IDisposable
         try
         {
             _startupAt = null; // A manual request also satisfies a pending startup request.
-            var owned = Launch(_path);
-            _owned.Add(owned);
-            SaveJournal();
-            DiagnosticLog.Write($"display clone requested pid={owned.Pid} cleanupAt={owned.CleanupAtUtc:O}");
-            return "已请求切换为复制模式；残留进程将在约 5 分钟后清理。请确认屏幕显示效果。";
+            var error = ApplyClone();
+            if (error != 0) throw new Win32Exception(error, $"Windows 错误 {error}：{new Win32Exception(error).Message}");
+            return "Windows 已应用复制显示设置。";
+
         }
         catch (Exception ex)
         {
@@ -84,6 +79,8 @@ internal sealed class DisplaySwitchService : IDisposable
 
     internal string Cleanup(bool immediate)
     {
+        if (_owned.Count == 0) return "没有本应用登记的旧版显示切换进程需要清理。";
+        string? failure = null;
         var count = 0;
         foreach (var owned in _owned.ToArray())
         {
@@ -94,11 +91,11 @@ internal sealed class DisplaySwitchService : IDisposable
                 _owned.Remove(owned);
                 count++;
             }
-            catch (Exception ex) { DiagnosticLog.Write($"display cleanup pid={owned.Pid}: {ex.Message}"); }
+            catch (Exception ex) { failure = $"PID {owned.Pid}：{ex.Message}"; DiagnosticLog.Write($"display cleanup {failure}"); }
         }
         if (count > 0) SaveJournal();
         return _owned.Count == 0 ? "本应用启动的显示切换进程已清理完毕（或已自行退出）。"
-            : "部分显示切换进程尚未清理，稍后会重试。";
+            : "部分显示切换进程尚未清理，稍后会重试。" + failure;
     }
 
     internal static bool Matches(OwnedProcess expected, int pid, long started, string? path) =>
@@ -107,18 +104,38 @@ internal sealed class DisplaySwitchService : IDisposable
 
     private static bool StopVerifiedProcess(OwnedProcess owned)
     {
-        Process process;
-        try { process = Process.GetProcessById(owned.Pid); }
-        catch (ArgumentException) { return true; } // Already exited.
-        using (process)
+        // Pin this PID with a query-only handle first. A recycled PID never needs
+        // terminate access, and cannot be recycled while we hold this handle.
+        const uint query = 0x1000, synchronize = 0x100000, terminate = 1;
+        using var identity = OpenProcess(query | synchronize, false, owned.Pid);
+        if (identity.IsInvalid)
         {
-            if (process.HasExited) return true;
-            if (!Matches(owned, process.Id, process.StartTime.ToUniversalTime().Ticks,
-                process.MainModule?.FileName)) return true; // PID reused; discard stale record only.
-            process.Kill(); // The exact utility instance, never a process tree or name match.
-            return true;
+            int error = Marshal.GetLastWin32Error();
+            if (error == 87) return true;
+            throw new Win32Exception(error);
         }
+        if (WaitForSingleObject(identity, 0) == 0) return true;
+        var path = new StringBuilder(1024);
+        int size = path.Capacity;
+        if (!QueryFullProcessImageName(identity, 0, path, ref size) ||
+            !GetProcessTimes(identity, out long created, out _, out _, out _))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (!Matches(owned, owned.Pid, DateTime.FromFileTimeUtc(created).Ticks, path.ToString())) return true;
+        using var killer = OpenProcess(terminate, false, owned.Pid);
+        if (killer.IsInvalid || !TerminateProcess(killer, 0))
+        {
+            int error = Marshal.GetLastWin32Error();
+            if (WaitForSingleObject(identity, 0) == 0) return true;
+            throw new Win32Exception(error);
+        }
+        return WaitForSingleObject(identity, 100) == 0;
     }
+
+    [DllImport("kernel32", SetLastError = true)] private static extern SafeProcessHandle OpenProcess(uint rights, bool inherit, int pid);
+    [DllImport("kernel32")] private static extern uint WaitForSingleObject(SafeProcessHandle process, uint timeout);
+    [DllImport("kernel32", SetLastError = true)] private static extern bool GetProcessTimes(SafeProcessHandle process, out long created, out long exited, out long kernel, out long user);
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, StringBuilder path, ref int size);
+    [DllImport("kernel32", SetLastError = true)] private static extern bool TerminateProcess(SafeProcessHandle process, uint code);
 
     private void SaveJournal()
     {

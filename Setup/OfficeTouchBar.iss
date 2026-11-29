@@ -1,5 +1,5 @@
 #define MyAppName "OfficeTouchBar"
-#define MyAppVersion "0.3.20"
+#define MyAppVersion "0.3.31"
 #define MyAppPublisher "OfficeTouchBar"
 #define MyAppExeName "OfficeTouchBar.exe"
 
@@ -11,10 +11,11 @@ AppPublisher={#MyAppPublisher}
 DefaultDirName={localappdata}\OfficeTouchBar
 DefaultGroupName={#MyAppName}
 OutputDir=..\artifacts
-OutputBaseFilename=OfficeTouchBar-Setup
+OutputBaseFilename=OfficeTouchBar-{#MyAppVersion}-Setup
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\Assets\OfficeTouchBar.ico
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -120,6 +121,18 @@ begin
       end;
     end;
   end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var I: Integer;
+begin
+  Result := '';
+  for I := 1 to 25 do begin
+    if not CheckForMutexes('OfficeTouchBar.SingleInstance') then Exit;
+    Sleep(200);
+  end;
+  if CheckForMutexes('OfficeTouchBar.SingleInstance') then
+    Result := 'OfficeTouchBar 仍在运行，请从系统托盘退出后重试。如果旧版托盘图标已消失，且确认已保存墨迹，请在任务管理器中结束残留的 OfficeTouchBar.exe 后重试。';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

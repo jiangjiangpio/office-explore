@@ -37,6 +37,7 @@ public sealed class AppSettings
     public bool ConfineCursorWhileInking { get; set; } = true;
     public bool SuppressEdgeGesturesWhileInking { get; set; } = true;
     public bool LockPosition { get; set; }
+    public bool ShowHighlighter { get; set; } = true;
     public bool IncreaseOpacityOnInteraction { get; set; }
     public double InteractionOpacity { get; set; } = 0.85;
     public InkEngine InkEngine { get; set; } = InkEngine.Office;

@@ -58,6 +58,7 @@
         <ComboBoxItem Content="Office 原生笔"/>
         <ComboBoxItem Content="内置笔（自动逐页保存）"/>
       </ComboBox>
+      <CheckBox x:Name="HighlighterBox" Content="显示荧光笔" Margin="0,6"/>
       <CheckBox x:Name="ResetMouseBox" Content="打开或切换文稿时恢复鼠标" Margin="0,16,0,6"/>
       <CheckBox x:Name="AutoClosePaletteBox" Content="自动收起墨迹工具面板" Margin="0,6"/>
       <CheckBox x:Name="DeletePreviousDaysInkBox" Content="自动删除前一天及更早的内置笔迹" Margin="0,6"/>
@@ -76,7 +77,7 @@
       <TextBlock Text="侧栏整体透明度" Margin="0,4,0,4"/>
       <Slider x:Name="OpacitySlider" Minimum="0" Maximum="0.9" Value="0.8" TickFrequency="0.05" IsSnapToTickEnabled="True"/>
       <TextBlock x:Name="OpacityValue" Text="80%" HorizontalAlignment="Right"/>
-      <CheckBox x:Name="InteractionOpacityBox" Content="悬停或触控时提高可见度" Margin="0,6"/>
+      <CheckBox x:Name="InteractionOpacityBox" Content="点击侧栏后提高可见度，点击其他位置恢复" Margin="0,6"/>
       <TextBlock Text="交互时透明度" Margin="0,10,0,4"/>
       <Slider x:Name="InteractionOpacitySlider" Minimum="0" Maximum="0.9" Value="0.15" TickFrequency="0.05"
               IsSnapToTickEnabled="True" IsEnabled="{Binding IsChecked, ElementName=InteractionOpacityBox}"/>

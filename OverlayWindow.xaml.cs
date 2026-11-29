@@ -87,13 +87,14 @@ public partial class OverlayWindow : Window
             InkSizesChanged?.Invoke(PenSizeSlider.Value, InkOverlayWindow.EraserContactSize);
         };
         Closed += (_, _) => _sizeCommitTimer.Stop();
-        MouseEnter += (_, _) => UpdateInteractionOpacity(true);
-        MouseLeave += (_, _) => UpdateInteractionOpacity(false);
-        AddHandler(TouchDownEvent, new EventHandler<TouchEventArgs>((_, _) => UpdateInteractionOpacity(true)), true);
-        AddHandler(TouchUpEvent, new EventHandler<TouchEventArgs>((_, _) => UpdateInteractionOpacity(IsMouseOver)), true);
+        AddHandler(PreviewMouseDownEvent, new MouseButtonEventHandler((_, _) => UpdateInteractionOpacity(true)), true);
+        AddHandler(PreviewStylusDownEvent, new StylusDownEventHandler((_, _) => UpdateInteractionOpacity(true)), true);
+        AddHandler(PreviewTouchDownEvent, new EventHandler<TouchEventArgs>((_, _) => UpdateInteractionOpacity(true)), true);
+        Closed += (_, _) => UpdateInteractionOpacity(false);
         IsVisibleChanged += (_, _) => UpdateInteractionOpacity(false);
         SourceInitialized += (_, _) =>
         {
+            NativeMethods.DisableTouchFeedback(Handle);
             NativeMethods.SetWindowLongPtr(Handle, -20,
                 NativeMethods.GetWindowLongPtr(Handle, -20) | 0x08000000 | 0x80);
             HwndSource.FromHwnd(Handle)?.AddHook(WindowHook);
@@ -153,15 +154,28 @@ public partial class OverlayWindow : Window
         foreach (var button in Descendants<WpfButton>(RootBorder).Concat(Descendants<WpfButton>(PenPalette)))
             if (button.Tag is not string tag || !tag.StartsWith('#')) button.Background = brush;
         ExitButton.Visibility = settings.ShowSlideBrowser ? Visibility.Visible : Visibility.Collapsed;
+        HighlighterToolButton.Visibility = settings.ShowHighlighter ? Visibility.Visible : Visibility.Collapsed;
+        ToolRow.Columns = settings.ShowHighlighter ? 4 : 3;
         PageButton.Visibility = settings.ShowPageNumber ? Visibility.Visible : Visibility.Collapsed;
         UpdateSelectionVisuals();
         SetExpansionSide(_dockSide);
         UpdateDimensions();
     }
 
-    internal void UpdateInteractionOpacity(bool interacting) =>
-        ContentRoot.Opacity = interacting && _increaseOpacityOnInteraction
-            ? Math.Max(_restOpacity, _interactionOpacity) : _restOpacity;
+    private OutsidePressWatcher? _outsidePress;
+    internal void UpdateInteractionOpacity(bool interacting)
+    {
+        bool active = interacting && _increaseOpacityOnInteraction;
+        double opacity = active ? Math.Max(_restOpacity, _interactionOpacity) : _restOpacity;
+        if (ContentRoot.Opacity != opacity) ContentRoot.Opacity = opacity;
+        if (active && IsVisible)
+            _outsidePress ??= new OutsidePressWatcher(Handle, () => UpdateInteractionOpacity(false));
+        else
+        {
+            _outsidePress?.Dispose();
+            _outsidePress = null;
+        }
+    }
 
     public void SetExpansionSide(DockSide side)
     {

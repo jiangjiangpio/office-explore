@@ -4,6 +4,9 @@
 !/.gitignore
 !/LICENSE
 !/README.md
+!/Assets/
+/Assets/*
+!/Assets/OfficeTouchBar.ico
 !/OfficeTouchBar.csproj
 !/NuGet.Config
 !/app.manifest
@@ -34,6 +37,11 @@
 !/Tests/*.cs
 !/Tests/*.csproj
 !/Tests/README.md
+!/Tests/Windows/
+/Tests/Windows/*
+!/Tests/Windows/ExitInputChecks.csproj
+!/Tests/Windows/Program.cs
+!/Tests/Windows/PointerChecks.cs
 !/new/
 /new/*
 !/new/CMakeLists.txt

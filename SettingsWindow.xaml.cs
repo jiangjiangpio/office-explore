@@ -52,6 +52,7 @@ public partial class SettingsWindow : Window
         ConfineCursorBox.IsChecked = _settings.ConfineCursorWhileInking;
         SuppressEdgeGesturesBox.IsChecked = _settings.SuppressEdgeGesturesWhileInking;
         LockPositionBox.IsChecked = _settings.LockPosition;
+        HighlighterBox.IsChecked = _settings.ShowHighlighter;
         InteractionOpacityBox.IsChecked = _settings.IncreaseOpacityOnInteraction;
         InteractionOpacitySlider.Value = 1 - _settings.InteractionOpacity;
         InteractionOpacityValue.Text = $"{InteractionOpacitySlider.Value:P0}";
@@ -86,6 +87,7 @@ public partial class SettingsWindow : Window
         _settings.ConfineCursorWhileInking = ConfineCursorBox.IsChecked == true;
         _settings.SuppressEdgeGesturesWhileInking = SuppressEdgeGesturesBox.IsChecked == true;
         _settings.LockPosition = LockPositionBox.IsChecked == true;
+        _settings.ShowHighlighter = HighlighterBox.IsChecked == true;
         _settings.IncreaseOpacityOnInteraction = InteractionOpacityBox.IsChecked == true;
         _settings.InteractionOpacity = 1 - InteractionOpacitySlider.Value;
         _settings.EdgeOffset = EdgeOffsetSlider.Value;
@@ -126,6 +128,7 @@ public partial class SettingsWindow : Window
         ConfineCursorWhileInking = value.ConfineCursorWhileInking,
         SuppressEdgeGesturesWhileInking = value.SuppressEdgeGesturesWhileInking,
         LockPosition = value.LockPosition,
+        ShowHighlighter = value.ShowHighlighter,
         IncreaseOpacityOnInteraction = value.IncreaseOpacityOnInteraction,
         InteractionOpacity = value.InteractionOpacity,
         PenSize = value.PenSize,

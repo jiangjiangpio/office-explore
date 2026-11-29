@@ -64,6 +64,9 @@ internal static class Localization
         关闭墨迹工具|Close ink tools|Fermer les outils d'encre|Закрыть инструменты рисования|Cerrar herramientas de tinta|關閉筆跡工具|Fechar ferramentas de tinta|收筆具
         鼠标光标|Mouse pointer|Pointeur|Указатель мыши|Puntero del ratón|滑鼠游標|Ponteiro do rato|游標
         普通笔|Pen|Stylet|Перо|Lápiz|一般筆|Caneta|筆
+        显示荧光笔|Show highlighter|Afficher le surligneur|Показывать маркер|Mostrar resaltador|顯示螢光筆|Mostrar marcador|示熒光筆
+        点击侧栏后提高可见度，点击其他位置恢复|Increase visibility on sidebar press until the next outside press|Renforcer la visibilité au toucher de la barre jusqu’au prochain appui extérieur|Повышать видимость при нажатии на панель до нажатия вне её|Aumentar la visibilidad al pulsar la barra hasta pulsar fuera|點擊側欄後提高可見度，點擊其他位置恢復|Aumentar a visibilidade ao premir a barra até premir fora|點欄則明，點他處則復
+        是否保留墨迹注释？|Do you want to keep your ink annotations?|Voulez-vous conserver vos annotations manuscrites ?|Сохранить рукописные примечания?|¿Desea conservar las anotaciones manuscritas?|是否保留筆跡註解？|Deseja manter as anotações a tinta?|留墨註乎？
         荧光笔|Highlighter|Surligneur|Маркер|Resaltador|螢光筆|Marcador|熒光筆
         橡皮擦|Eraser|Gomme|Ластик|Borrador|橡皮擦|Borracha|橡皮
         黑色|Black|Noir|Чёрный|Negro|黑色|Preto|黑
@@ -112,6 +115,7 @@ internal static class Localization
     internal static void Apply(DependencyObject root, string language)
     {
         Translate(root, FrameworkElement.ToolTipProperty, language);
+        Translate(root, System.Windows.Automation.AutomationProperties.NameProperty, language);
         if (root is Window) Translate(root, Window.TitleProperty, language);
         if (root is TextBlock) Translate(root, TextBlock.TextProperty, language);
         if (root is ContentControl) Translate(root, ContentControl.ContentProperty, language);

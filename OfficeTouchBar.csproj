@@ -8,8 +8,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
+    <ApplicationIcon>Assets/OfficeTouchBar.ico</ApplicationIcon>
     <AssemblyName>OfficeTouchBar</AssemblyName>
-    <Version>0.3.20</Version>
+    <Version>0.3.31</Version>
     <RootNamespace>OfficeTouchBar</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
@@ -22,6 +23,7 @@
     <Compile Remove="artifacts\**\*.cs" />
     <ApplicationDefinition Remove="artifacts\**\*.xaml" />
     <Page Remove="artifacts\**\*.xaml" />
+    <RuntimeHostConfigurationOption Include="Switch.System.Windows.Input.Stylus.EnablePointerSupport" Value="true" />
     <InternalsVisibleTo Include="OfficeTouchBar.Tests" />
     <None Remove="Inno Setup 6\**" />
     <None Remove="artifacts\**" />

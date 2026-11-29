@@ -164,13 +164,14 @@ public sealed class MainController : IDisposable
         };
         _inkOverlay.WritingStarted += () =>
         {
+            _overlay.UpdateInteractionOpacity(false);
             if (_settings.AutoClosePalette) _overlay.ClosePalette(deferWindowLayout: true);
         };
         _trayIcon = new Forms.NotifyIcon
         {
-            Icon = System.Drawing.SystemIcons.Application,
+            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!),
             Visible = true,
-            Text = "OfficeTouchBar 0.3.20"
+            Text = "OfficeTouchBar 0.3.31"
         };
         _trayIcon.DoubleClick += (_, _) => ShowSettings();
         var menu = new Forms.ContextMenuStrip();
@@ -202,7 +203,7 @@ public sealed class MainController : IDisposable
         _bridge.OverlayHandle = overlayHandle;
         _bridge.InkOverlayHandle = inkHandle;
         _inkOverlay.ToolbarHandle = overlayHandle;
-        DiagnosticLog.Ink($"startup version=0.3.20.0 settings={DiagnosticBundle.SettingsSummary(_settings)}");
+        DiagnosticLog.Ink($"startup version=0.3.31.0 settings={DiagnosticBundle.SettingsSummary(_settings)}");
         StartSnapshotPoller();
         _foregroundWatcher = new NativeInputProtection.ForegroundWatcher(UpdateInputProtection);
         _protectionTimer.Start();
@@ -510,11 +511,22 @@ public sealed class MainController : IDisposable
         _settings.AutoClosePalette = updated.AutoClosePalette;
         _settings.ConfineCursorWhileInking = updated.ConfineCursorWhileInking;
         _settings.SuppressEdgeGesturesWhileInking = updated.SuppressEdgeGesturesWhileInking;
+        _settings.ShowHighlighter = updated.ShowHighlighter;
         _settings.LockPosition = updated.LockPosition;
         _settings.IncreaseOpacityOnInteraction = updated.IncreaseOpacityOnInteraction;
         _settings.InteractionOpacity = updated.InteractionOpacity;
         _settings.PenSize = updated.PenSize;
         _settings.EraserSize = updated.EraserSize;
+        if (!updated.ShowHighlighter)
+        {
+            ++_focusGeneration;
+            if (_builtInTool == PointerTool.Highlighter) _builtInTool = PointerTool.Pen;
+            if (_officeTool == PointerTool.Highlighter)
+            {
+                _officeTool = PointerTool.Pen;
+                _restoreOfficeTool = true;
+            }
+        }
         SelectInkEngine(updated.InkEngine);
         _settings.InkEngine = updated.InkEngine;
         _settings.DockSide = updated.DockSide;
@@ -525,6 +537,8 @@ public sealed class MainController : IDisposable
         _settings.Left = updated.Left;
         _settings.Top = updated.Top;
         _overlay.ApplySettings(_settings);
+        _overlay.SetPointerTool(_inkEngine == InkEngine.Office ? _officeTool : _builtInTool);
+        if (_inkEngine == InkEngine.BuiltIn) ConfigureBuiltInTool();
         PositionOverlay(true);
     }
 
@@ -797,10 +811,14 @@ public sealed class MainController : IDisposable
         _focusGeneration++; // Cancel delayed focus restoration from older tool clicks.
         var inkEnabled = _inkOverlay.IsEnabled;
         var toolbarEnabled = _overlay.IsEnabled;
-        _inkOverlay.CancelInput("exit input handoff");
-        _inkOverlay.IsEnabled = false;
-        _overlay.IsEnabled = false;
-        try { await ExitSlideShowCore(); }
+        try
+        {
+            _inputProtection.Release();
+            using var suspendedInk = _inkOverlay.SuspendInput("exit input handoff");
+            _inkOverlay.IsEnabled = false;
+            _overlay.IsEnabled = false;
+            await ExitSlideShowCore();
+        }
         catch (Exception ex) { Report("退出幻灯片放映", ex.Message); }
         finally
         {
@@ -893,25 +911,32 @@ public sealed class MainController : IDisposable
         _showingInkPrompt = true;
         _focusGeneration++;
         _inputProtection.Release();
-        _inkOverlay.CancelInput("retention prompt opened");
-        // Keep the slide and ink visible behind the asynchronous confirmation.
-        // Removing the promoted stack here exposes the editor before a choice.
+        // Keep the slide visible, but remove the native ink surface before the
+        // asynchronous confirmation can receive pen input.
         var inkEnabled = _inkOverlay.IsEnabled;
         var overlayEnabled = _overlay.IsEnabled;
         _inkOverlay.IsEnabled = false;
         _overlay.IsEnabled = false;
         try
         {
+            using var suspendedInk = _inkOverlay.SuspendInput("retention prompt opened");
             var prompt = new InkRetentionWindow(session.Page.PresentationName,
-                _settings.Language, session.Bounds, _settings.DeletePreviousDaysInk);
+                _settings.Language, session.Bounds, _settings.DeletePreviousDaysInk,
+                allowCancel: owner != 0);
             _retentionWindow = prompt;
             var helper = new System.Windows.Interop.WindowInteropHelper(prompt);
+            if (owner != 0 && NativeMethods.IsWindow(owner)) helper.Owner = owner;
             var promptHandle = helper.EnsureHandle();
+            prompt.Closing += (_, _) =>
+            {
+                if (prompt.Cancelled && !_disposed && NativeMethods.IsSlideShowWindow(owner))
+                    NativeMethods.RestoreFocus(owner, promptHandle);
+            };
             var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             prompt.Closed += (_, _) => closed.TrySetResult(prompt.KeepInk);
             prompt.Show();
             var keepInk = await closed.Task;
-            return (!_disposed, keepInk, promptHandle);
+            return (!_disposed && !prompt.Cancelled, keepInk, promptHandle);
         }
         catch (Exception ex)
         {
@@ -1202,7 +1227,9 @@ public sealed class MainController : IDisposable
         _inkOverlay.Close();
         _overlay.Close();
         _trayIcon.Visible = false;
+        var icon = _trayIcon.Icon;
         _trayIcon.Dispose();
+        icon?.Dispose();
         _bridge.Dispose();
     }
 }

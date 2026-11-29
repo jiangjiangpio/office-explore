@@ -7,6 +7,21 @@ namespace OfficeTouchBar.Infrastructure;
 
 internal static class NativeMethods
 {
+    // FEEDBACK_TYPE values from WinUser.h. These settings belong to this HWND.
+    private enum TouchFeedback { Contact = 1, Tap = 7, DoubleTap = 8, PressAndHold = 9, RightTap = 10 }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowFeedbackSetting(nint hwnd, TouchFeedback feedback,
+        uint flags, uint size, in int enabled);
+
+    internal static void DisableTouchFeedback(nint hwnd)
+    {
+        int disabled = 0;
+        foreach (var feedback in Enum.GetValues<TouchFeedback>())
+            if (!SetWindowFeedbackSetting(hwnd, feedback, 0, sizeof(int), in disabled))
+                DiagnosticLog.Write($"Touch feedback {feedback}: Windows error {Marshal.GetLastWin32Error()}");
+    }
+
     [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(nint hWnd);
     [DllImport("user32.dll")] internal static extern bool IsWindow(nint hWnd);

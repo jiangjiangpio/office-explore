@@ -15,10 +15,7 @@ public partial class App : System.Windows.Application
 
         try
         {
-            _singleInstanceMutex = new Mutex(false, "OfficeTouchBar.SingleInstance");
-            try { _ownsSingleInstanceMutex = _singleInstanceMutex.WaitOne(0); }
-            catch (AbandonedMutexException) { _ownsSingleInstanceMutex = true; }
-            if (!_ownsSingleInstanceMutex)
+            if (!TryAcquireInstance("OfficeTouchBar.SingleInstance"))
             {
                 if (!e.Args.Contains("--startup", StringComparer.OrdinalIgnoreCase)) System.Windows.MessageBox.Show(
                     "OfficeTouchBar 已在后台运行。\n\n请查看系统托盘区域的图标，或双击托盘图标打开设置窗口。",
@@ -45,17 +42,36 @@ public partial class App : System.Windows.Application
         }
     }
 
+    internal bool TryAcquireInstance(string name)
+    {
+        _singleInstanceMutex = new Mutex(false, name);
+        try { _ownsSingleInstanceMutex = _singleInstanceMutex.WaitOne(0); }
+        catch (AbandonedMutexException) { _ownsSingleInstanceMutex = true; }
+        if (!_ownsSingleInstanceMutex)
+        {
+            _singleInstanceMutex.Dispose();
+            _singleInstanceMutex = null;
+        }
+        return _ownsSingleInstanceMutex;
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
-        _controller?.Dispose();
-        DiagnosticLog.Write("application exiting");
-        DiagnosticLog.FlushAsync().GetAwaiter().GetResult();
-        if (_ownsSingleInstanceMutex && _singleInstanceMutex is not null)
+        try
         {
-            try { _singleInstanceMutex.ReleaseMutex(); } catch (ApplicationException) { }
-            _ownsSingleInstanceMutex = false;
+            _controller?.Dispose();
+            DiagnosticLog.Write("application exiting");
+            DiagnosticLog.FlushAsync().GetAwaiter().GetResult();
         }
-        _singleInstanceMutex?.Dispose();
-        base.OnExit(e);
+        finally
+        {
+            if (_ownsSingleInstanceMutex)
+            {
+                _singleInstanceMutex!.ReleaseMutex();
+                _ownsSingleInstanceMutex = false;
+            }
+            _singleInstanceMutex?.Dispose();
+            base.OnExit(e);
+        }
     }
 }

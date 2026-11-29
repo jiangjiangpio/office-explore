@@ -14,11 +14,18 @@ namespace OfficeTouchBar;
 
 public partial class InkOverlayWindow : Window
 {
+    private readonly HandwritingStroke _handwriting = new();
+    private NativeHandwriting? _pointerInput;
+    private int? _nativeEraser;
+    private long _lastPointerUp = long.MinValue;
     private bool _loading;
     private PointerTool _tool = PointerTool.Pen;
     private PointerTool? _configuredTool;
     private System.Windows.Media.Color? _configuredColor;
     private double _configuredPenSize;
+    private int _inputSuspensions;
+    private bool _closed;
+    private (PointerTool Tool, System.Windows.Media.Color Color, double Size) _resumeTool;
     internal const double EraserContactSize = 12;
     private readonly Cursor _eraserCursor = InkCursors.CreateEraser();
     private bool _showContactIndicator;
@@ -69,10 +76,10 @@ public partial class InkOverlayWindow : Window
                 if (!_contacts.Contains("stylus", id)) _writingStyluses.Remove(id);
             foreach (var id in _writingTouches.Keys.ToArray())
                 if (!_contacts.Contains("touch", id)) _writingTouches.Remove(id);
-            return _contacts.HasContacts || _rawContacts.HasContacts;
+            return _nativeEraser.HasValue || _handwriting.Owner.HasValue || _contacts.HasContacts || _rawContacts.HasContacts;
         }
     }
-    internal bool IsWriting => HasActiveContact || _contacts.IsBusy(Environment.TickCount64)
+    internal bool IsWriting => HasActiveContact || (_lastPointerUp != long.MinValue && Environment.TickCount64 - _lastPointerUp < 250) || _contacts.IsBusy(Environment.TickCount64)
         || (_tool == PointerTool.Eraser && _lastEraserContact != long.MinValue
             && Environment.TickCount64 - _lastEraserContact < 250);
     internal nint ToolbarHandle { get; set; }
@@ -97,8 +104,8 @@ public partial class InkOverlayWindow : Window
         InkSurface.AddHandler(PreviewMouseUpEvent, new MouseButtonEventHandler(Input_OnMouseUp), true);
         InkSurface.PreviewMouseMove += Input_OnMouseMove;
         InkSurface.MouseLeave += Input_OnMouseLeave;
-        InkSurface.PreviewStylusDown += Input_OnStylusDown;
-        InkSurface.PreviewStylusMove += Input_OnStylusMove;
+        InkSurface.AddHandler(PreviewStylusDownEvent, new StylusDownEventHandler(Input_OnStylusDown), true);
+        InkSurface.AddHandler(PreviewStylusMoveEvent, new StylusEventHandler(Input_OnStylusMove), true);
         InkSurface.AddHandler(PreviewStylusUpEvent, new StylusEventHandler(Input_OnStylusUp), true);
         InkSurface.PreviewTouchDown += Input_OnTouchDown;
         InkSurface.PreviewTouchMove += Input_OnTouchMove;
@@ -109,9 +116,11 @@ public partial class InkOverlayWindow : Window
         Stylus.SetIsTouchFeedbackEnabled(InkSurface, false);
         SourceInitialized += (_, _) =>
         {
+            NativeMethods.DisableTouchFeedback(Handle);
             NativeMethods.SetWindowLongPtr(Handle, -20,
                 (NativeMethods.GetWindowLongPtr(Handle, -20) | 0x80) & ~(nint)0x08000000);
             HwndSource.FromHwnd(Handle)?.AddHook(WindowHook);
+            _pointerInput = new NativeHandwriting(Handle, InkSurface, HandlePointer);
             _keyboardHwnd = Handle;
             ComponentDispatcher.ThreadFilterMessage += FilterKeyboardMessage;
         };
@@ -143,6 +152,8 @@ public partial class InkOverlayWindow : Window
         };
         Closed += (_, _) =>
         {
+            _closed = true;
+            _pointerInput?.Dispose();
             _toolTimer.Stop();
             ComponentDispatcher.ThreadFilterMessage -= FilterKeyboardMessage;
             _keyboardHwnd = 0;
@@ -155,6 +166,10 @@ public partial class InkOverlayWindow : Window
             TraceInput("deactivated");
             _rawContacts.SuspectCaptureLoss();
             // A focus bounce to our slideshow/toolbar is not a physical Up.
+            // Native pointer capture remains owned by the down target through
+            // transient foreground changes. Only pointer Up/cancel/capture loss
+            // or an explicit hide/navigation may finish that physical contact.
+            if (_handwriting.Owner.HasValue || _nativeEraser.HasValue) return;
             if (foreground != 0 && foreground != _targetHandle && foreground != ToolbarHandle && foreground != Handle)
                 CancelInput("another application activated");
         };
@@ -193,6 +208,11 @@ public partial class InkOverlayWindow : Window
         double penSize = 3.2, double eraserSize = 30)
     {
         penSize = double.IsFinite(penSize) ? Math.Clamp(penSize, 1, 20) : 3.2;
+        if (_inputSuspensions > 0)
+        {
+            _resumeTool = (tool, color, penSize);
+            return;
+        }
         if (HasActiveContact)
         {
             _pendingTool = (tool, color, penSize);
@@ -256,6 +276,7 @@ public partial class InkOverlayWindow : Window
 
     public void Place(nint targetHandle, Rect physicalBounds, bool show)
     {
+        if (_inputSuspensions > 0) return;
         if (physicalBounds.IsEmpty) return;
         var targetChanged = _targetHandle != targetHandle;
         _targetHandle = targetHandle;
@@ -341,7 +362,9 @@ public partial class InkOverlayWindow : Window
         FlushEraserFrame();
         // Clone once; the store serializes once. Avoid encode/decode/encode
         // of every point on the UI thread at each autosave.
-        return new InkPageData(InkSurface.Strokes.Clone(), SurfaceWidth, SurfaceHeight);
+        var saved = InkSurface.Strokes.Clone();
+        if (_handwriting.Snapshot() is { } active) saved.Add(active);
+        return new InkPageData(saved, SurfaceWidth, SurfaceHeight);
     }
 
     public void ClearPage()
@@ -392,6 +415,7 @@ public partial class InkOverlayWindow : Window
 
     private void ResetContacts(string reason = "explicit input reset")
     {
+        FinishPointer();
         if (_contacts.HasContacts) TraceInput($"contacts-reset reason={reason}");
         EndEraser();
         _contacts.Clear();
@@ -423,6 +447,41 @@ public partial class InkOverlayWindow : Window
         InkSurface.ReleaseMouseCapture();
         InkSurface.ReleaseAllTouchCaptures();
         ResetContacts(reason);
+    }
+
+    internal IDisposable SuspendInput(string reason)
+    {
+        if (_inputSuspensions == 0)
+        {
+            // Preserve the selected tool, including a change deferred during a stroke.
+            _resumeTool = _pendingTool ?? (_tool,
+                _configuredColor ?? InkSurface.DefaultDrawingAttributes.Color,
+                _configuredPenSize > 0 ? _configuredPenSize : 3.2);
+            _rawContacts.SetInputEnabled(false);
+            CancelInput(reason);
+            ConfigureTool(PointerTool.Mouse, _resumeTool.Color, _resumeTool.Size);
+            // IsEnabled=false alone leaves a topmost HWND and its ink renderer
+            // above the confirmation. Remove that surface before any await.
+            HideForReason(reason);
+        }
+        _inputSuspensions++;
+        return new InputSuspension(this);
+    }
+
+    private sealed class InputSuspension(InkOverlayWindow owner) : IDisposable
+    {
+        private InkOverlayWindow? _owner = owner;
+        public void Dispose()
+        {
+            var window = _owner;
+            if (window is null) return;
+            _owner = null;
+            if (--window._inputSuspensions != 0) return;
+            if (window._closed) return;
+            var tool = window._resumeTool;
+            window.ConfigureTool(tool.Tool, tool.Color, tool.Size);
+            // The controller's next snapshot decides whether it is safe to show.
+        }
     }
 
     internal void HideForReason(string reason)
@@ -751,6 +810,55 @@ public partial class InkOverlayWindow : Window
         EndEraser();
         e.Handled = true;
     }
+    private bool HandlePointer(int id, int message, StylusPointCollection points, bool inverted, bool canceled)
+    {
+        if (_inputSuspensions > 0 || _tool == PointerTool.Mouse || !IsVisible) return false;
+        if (!_pageInputAvailable) return true;
+        if (message == NativeHandwriting.Down && !canceled && points.Count > 0)
+        {
+            if (_handwriting.Owner.HasValue || _nativeEraser.HasValue) return true;
+            BeforeWriting?.Invoke();
+            if (_tool == PointerTool.Eraser || inverted)
+            {
+                _nativeEraser = id;
+                if (_tool == PointerTool.Eraser) BeginEraser(points[0].ToPoint());
+                else ProcessEraserPoints(points.Select(p => p.ToPoint()).ToArray());
+            }
+            else if (_handwriting.Begin(id, points, InkSurface.DefaultDrawingAttributes, InkSurface.Strokes, HandwritingPreview.Strokes))
+            {
+                InvalidateEraserIndex();
+                InkChanged?.Invoke();
+            }
+            LogInput("pointer");
+            TraceInput($"pointer-down id={id} points={points.Count}");
+        }
+        else if (_handwriting.Owner == id || _nativeEraser == id)
+        {
+            if (!canceled && points.Count > 0)
+            {
+                if (_handwriting.Owner == id) _handwriting.Append(id, points);
+                else if (_tool == PointerTool.Eraser) AddEraserPoints(points);
+                else ProcessEraserPoints(points.Select(p => p.ToPoint()).ToArray());
+            }
+            if (message == NativeHandwriting.Up || canceled) FinishPointer();
+        }
+        return true;
+    }
+
+    private void FinishPointer()
+    {
+        if (_nativeEraser.HasValue)
+        {
+            _nativeEraser = null;
+            EndEraser();
+            FlushEraserFrame();
+            _lastPointerUp = Environment.TickCount64;
+        }
+        if (_handwriting.Owner is not int id || !_handwriting.End(id)) return;
+        _lastPointerUp = Environment.TickCount64;
+        InkSurface_OnChanged(this, new RoutedEventArgs());
+    }
+
     private void Input_OnTouchDown(object? sender, TouchEventArgs e)
     {
         BeforeWriting?.Invoke();

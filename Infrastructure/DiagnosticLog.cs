@@ -48,8 +48,9 @@ internal static class DiagnosticLog
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         try
         {
-            await Queue.Writer.WriteAsync(new Entry(null, false, completion), timeout.Token);
-            return await completion.Task.WaitAsync(timeout.Token);
+            // Shutdown waits on the dispatcher thread, which cannot run a posted continuation.
+            await Queue.Writer.WriteAsync(new Entry(null, false, completion), timeout.Token).ConfigureAwait(false);
+            return await completion.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
         catch { return false; }
     }

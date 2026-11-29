@@ -2,12 +2,14 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:infra="clr-namespace:OfficeTouchBar.Infrastructure"
+        Stylus.IsTapFeedbackEnabled="False" Stylus.IsTouchFeedbackEnabled="False"
         AllowsTransparency="True" Background="Transparent" WindowStyle="None"
         ResizeMode="NoResize" ShowInTaskbar="False" ShowActivated="False"
         Topmost="True" Focusable="True">
   <Grid Background="#01000000">
     <infra:ObservedInkCanvas x:Name="InkSurface" Background="#01000000"
                UseCustomCursor="True" Cursor="Pen"/>
+    <InkPresenter x:Name="HandwritingPreview" ClipToBounds="True" IsHitTestVisible="False"/>
     <Canvas IsHitTestVisible="False">
       <Border x:Name="EraserIndicator" Width="12" Height="12" Visibility="Collapsed"
               Background="#BFFFFFFF" BorderBrush="#CC555B61" BorderThickness="1" CornerRadius="2">

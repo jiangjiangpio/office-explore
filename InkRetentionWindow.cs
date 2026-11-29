@@ -1,14 +1,13 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using OfficeTouchBar.Infrastructure;
 using Button = System.Windows.Controls.Button;
 using Localization = OfficeTouchBar.Infrastructure.Localization;
 using Brushes = System.Windows.Media.Brushes;
+using Pen = System.Windows.Media.Pen;
 using Brush = System.Windows.Media.Brush;
 using Color = System.Windows.Media.Color;
 using Orientation = System.Windows.Controls.Orientation;
@@ -19,14 +18,17 @@ internal sealed class InkRetentionWindow : Window
 {
     private readonly DispatcherTimer _layerTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     internal bool KeepInk { get; private set; } = true;
+    internal bool Cancelled { get; private set; }
     internal Button KeepButton { get; }
     internal Button DiscardButton { get; }
     internal Button CloseButton { get; }
 
-    internal InkRetentionWindow(string presentationName, string language, Rect? presentationBounds = null, bool dailyCleanup = false)
+    internal InkRetentionWindow(string presentationName, string language, Rect? presentationBounds = null,
+        bool dailyCleanup = false, bool allowCancel = false)
     {
+        Cancelled = allowCancel;
         Title = Localization.Get("保留墨迹？", language);
-        Width = 460;
+        Width = 469;
         SizeToContent = SizeToContent.Height;
         MaxHeight = Math.Max(240, SystemParameters.WorkArea.Height - 40);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -36,14 +38,14 @@ internal sealed class InkRetentionWindow : Window
         Topmost = true;
         Background = Brushes.White;
         UseLayoutRounding = true;
-        var accent = new SolidColorBrush(Color.FromRgb(194, 59, 27));
-        var body = new StackPanel { Margin = new Thickness(24, 18, 24, 20) };
-        var heading = new Grid { Margin = new Thickness(0, 0, 0, 20) };
+        var accent = new SolidColorBrush(Color.FromRgb(199, 62, 29));
+        var body = new StackPanel { Margin = new Thickness(31, 35, 31, 27) };
+        var heading = new Grid { Margin = new Thickness(0, 0, 0, 28) };
         heading.ColumnDefinitions.Add(new ColumnDefinition());
         heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         heading.Children.Add(new TextBlock
         {
-            Text = "OfficeTouchBar", FontSize = 20, FontWeight = FontWeights.SemiBold,
+            Text = "Microsoft PowerPoint", FontSize = 23, FontWeight = FontWeights.SemiBold,
             Foreground = accent, VerticalAlignment = VerticalAlignment.Center
         });
         CloseButton = FlatButton("", Brushes.White, Brushes.Gray, Brushes.Transparent);
@@ -58,62 +60,63 @@ internal sealed class InkRetentionWindow : Window
             Stroke = Brushes.Gray, StrokeThickness = 1.2, Width = 10, Height = 10
         };
         CloseButton.Click += (_, _) => Close();
-        Grid.SetColumn(CloseButton, 1);
-        heading.Children.Add(CloseButton);
+
         body.Children.Add(heading);
 
-        var message = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-        message.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
+        var message = new Grid { Margin = new Thickness(0, 0, 0, 38) };
+        message.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(50) });
         message.ColumnDefinitions.Add(new ColumnDefinition());
         message.Children.Add(new System.Windows.Controls.Image
         {
-            Source = WarningImage(), Width = 28, Height = 28,
+            Source = WarningImage(), Width = 36, Height = 36,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top
         });
         var question = new TextBlock
         {
-            Text = Localization.Get("是否保留内置墨迹批注？", language),
+            Text = Localization.Get("是否保留墨迹注释？", language),
             FontSize = 14, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(question, 1);
         message.Children.Add(question);
         body.Children.Add(message);
-        body.Children.Add(new TextBlock
-        {
-            Text = presentationName, ToolTip = presentationName, FontSize = 12,
-            Foreground = Brushes.DimGray, TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(40, 0, 0, 8)
-        });
-        body.Children.Add(new TextBlock
-        {
-            Text = Localization.Get("墨迹单独保存，不写入 PPT。放弃将删除此文稿全部已存内置墨迹。", language)
-                + (dailyCleanup ? "\n" + Localization.Get("已开启按日清理：保留的墨迹将在次日清除；程序关闭时顺延至下次启动。", language) : ""),
-            FontSize = 12, Foreground = Brushes.DimGray, TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(40, 0, 0, 20)
-        });
+        var details = presentationName + "\n" + Localization.Get("墨迹单独保存，不写入 PPT。放弃将删除此文稿全部已存内置墨迹。", language)
+            + (dailyCleanup ? "\n" + Localization.Get("已开启按日清理：保留的墨迹将在次日清除；程序关闭时顺延至下次启动。", language) : "");
+        question.ToolTip = details;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
-        KeepButton = FlatButton(Localization.Get("保留", language), accent, Brushes.White, accent);
+        KeepButton = FlatButton(Localization.Get("保留", language) + "(K)", accent, Brushes.White, accent);
         KeepButton.IsDefault = true;
-        KeepButton.IsCancel = true;
+        KeepButton.ToolTip = details;
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key != System.Windows.Input.Key.Escape) return;
+            if (e.Key is System.Windows.Input.Key.K or System.Windows.Input.Key.D)
+            {
+                Cancelled = false;
+                KeepInk = e.Key == System.Windows.Input.Key.K;
+            }
+            else if (e.Key != System.Windows.Input.Key.Escape) return;
             e.Handled = true;
             Close();
         };
-        KeepButton.Click += (_, _) => Close();
-        DiscardButton = FlatButton(Localization.Get("放弃", language), Brushes.White, Brushes.Black, Brushes.DarkGray);
-        DiscardButton.Margin = new Thickness(8, 0, 0, 0);
-        DiscardButton.Click += (_, _) => { KeepInk = false; Close(); };
+        KeepButton.Click += (_, _) => { Cancelled = false; Close(); };
+        DiscardButton = FlatButton(Localization.Get("放弃", language) + "(D)", Brushes.White, Brushes.Black, Brushes.DarkGray);
+        DiscardButton.Margin = new Thickness(11, 0, 0, 0);
+        DiscardButton.Click += (_, _) => { Cancelled = false; KeepInk = false; Close(); };
         buttons.Children.Add(KeepButton);
         buttons.Children.Add(DiscardButton);
+        DiscardButton.ToolTip = details;
         body.Children.Add(buttons);
+        var layout = new Grid();
+        layout.Children.Add(body);
+        CloseButton.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
+        CloseButton.VerticalAlignment = VerticalAlignment.Top;
+        CloseButton.Margin = new Thickness(0, 4, 14, 0);
+        layout.Children.Add(CloseButton);
         Content = new Border
         {
-            BorderBrush = Brushes.DarkGray, BorderThickness = new Thickness(1), Background = Brushes.White,
-            Child = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+            BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), Background = Brushes.White,
+            Child = new ScrollViewer { Content = layout, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
         };
         ContentRendered += (_, _) =>
         {
@@ -157,7 +160,7 @@ internal sealed class InkRetentionWindow : Window
             BorderThickness = new Thickness(1)
         };
         var surface = new FrameworkElementFactory(typeof(Border));
-        surface.SetValue(Border.CornerRadiusProperty, new CornerRadius(2));
+        surface.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
         surface.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
         surface.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
         surface.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Button.BorderThicknessProperty));
@@ -174,17 +177,18 @@ internal sealed class InkRetentionWindow : Window
         return button;
     }
 
-    private static BitmapImage WarningImage()
+    private static ImageSource WarningImage()
     {
-        using var bitmap = System.Drawing.SystemIcons.Warning.ToBitmap();
-        using var stream = new MemoryStream();
-        bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
-        stream.Position = 0;
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.StreamSource = stream;
-        image.EndInit();
+        var mark = new DrawingGroup();
+        using (var drawing = mark.Open())
+        {
+            var amber = new SolidColorBrush(Color.FromRgb(255, 219, 133));
+            var outline = new Pen(new SolidColorBrush(Color.FromRgb(228, 116, 13)), 1.25);
+            drawing.DrawGeometry(amber, outline, Geometry.Parse("M 18,1 L 35,34 L 1,34 Z"));
+            drawing.DrawLine(new Pen(Brushes.DarkSlateGray, 1.8), new System.Windows.Point(18, 12), new System.Windows.Point(18, 24));
+            drawing.DrawEllipse(Brushes.DarkSlateGray, null, new System.Windows.Point(18, 28), 1, 1);
+        }
+        var image = new DrawingImage(mark);
         image.Freeze();
         return image;
     }
